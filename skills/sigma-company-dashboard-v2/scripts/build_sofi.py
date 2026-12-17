@@ -1867,7 +1867,7 @@ LAYOUT = """<?xml version="1.0" encoding="utf-8"?>
 <Page type="grid" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto" id="pg1">
   <Container elementId="c-hdr1" type="grid" gridColumn="1 / 25" gridRow="1 / 4" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto">
     <Element elementId="logo1" gridColumn="1 / 6" gridRow="1 / 4"/>
-    <Element elementId="nav-main1" gridColumn="13 / 20" gridRow="2 / 4"/>
+    <Element elementId="nav-main1" gridColumn="13 / 20" gridRow="4 / 6"/>
 __STMT_BUTTON1__
   </Container>
   <Container elementId="c-rev" type="grid" gridColumn="1 / 7" gridRow="6 / 16" gridTemplateColumns="repeat(12, 1fr)" gridTemplateRows="auto">
@@ -1934,7 +1934,7 @@ __ADVISOR_RAIL__
 <Page type="grid" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto" id="pg2">
   <Container elementId="c-hdr2" type="grid" gridColumn="1 / 25" gridRow="1 / 4" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto">
     <Element elementId="logo2" gridColumn="1 / 6" gridRow="1 / 4"/>
-    <Element elementId="nav-main2" gridColumn="13 / 20" gridRow="2 / 4"/>
+    <Element elementId="nav-main2" gridColumn="13 / 20" gridRow="4 / 6"/>
 __STMT_BUTTON2__
   </Container>
   <Element elementId="ctrl-sel" gridColumn="1 / 7" gridRow="6 / 9"/>
@@ -1958,7 +1958,7 @@ __PROP_SLOT__
 <Page type="grid" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto" id="pg3">
   <Container elementId="c-hdr3" type="grid" gridColumn="1 / 25" gridRow="1 / 4" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto">
     <Element elementId="logo3" gridColumn="1 / 6" gridRow="1 / 4"/>
-    <Element elementId="nav-main3" gridColumn="13 / 20" gridRow="2 / 4"/>
+    <Element elementId="nav-main3" gridColumn="13 / 20" gridRow="4 / 6"/>
 __STMT_BUTTON3__
   </Container>
   <Container elementId="c-secf" type="grid" gridColumn="1 / 25" gridRow="6 / 8" gridTemplateColumns="repeat(24, 1fr)" gridTemplateRows="auto">
@@ -2120,13 +2120,15 @@ for _pg in (1, 2, 3):
     for _i, _bid in enumerate(_ids):
         _a = 17 + _i * _span
         _b = 25 if _i == len(_ids) - 1 else _a + _span
-        _slots.append('    <Element elementId="%s" gridColumn="%d / %d" gridRow="2 / 4"/>'
+        _slots.append('    <Element elementId="%s" gridColumn="%d / %d" gridRow="4 / 6"/>'
                       % (_bid, _a, _b))
     LAYOUT = LAYOUT.replace("__STMT_BUTTON%d__" % _pg, "\n".join(_slots))
-    if len(_ids) > 1:
+    # Buttons start at column 17, so the nav must end by 17 whenever ANY button is
+    # present (a single button used to leave nav at 13/20 and overlap it by 3 cols).
+    if _ids:
         LAYOUT = LAYOUT.replace(
-            '<Element elementId="nav-main%d" gridColumn="13 / 20" gridRow="2 / 4"/>' % _pg,
-            '<Element elementId="nav-main%d" gridColumn="10 / 17" gridRow="2 / 4"/>' % _pg)
+            '<Element elementId="nav-main%d" gridColumn="13 / 20" gridRow="4 / 6"/>' % _pg,
+            '<Element elementId="nav-main%d" gridColumn="10 / 17" gridRow="4 / 6"/>' % _pg)
 
 SETTINGS = {"theme": {"overrides": {
     "colors": {"text": B.TEXT_DARK, "highlight": B.SOFI_BRIGHT, "success": B.GOOD,
@@ -2331,11 +2333,48 @@ def _check_not_edited_since_last_push(workbook_id):
 NO_STATE = os.environ.get("NO_STATE") == "1"
 
 
+def _print_warnings(ws, label="warning"):
+    """Print Sigma dry-run warnings. Layout-overlap warnings are collapsed to one
+    line: Sigma compares children of tabbed/grid containers in PAGE coordinates, so
+    nested elements trigger them even when the render is clean (verified on the
+    Newrez build). VERBOSE=1 prints them all; confirm visually with shot.py."""
+    overlaps = []
+    for w in ws or []:
+        text = w if isinstance(w, str) else json.dumps(w)
+        if "overlap in page" in text and os.environ.get("VERBOSE") != "1":
+            overlaps.append(text)
+            continue
+        print("\u26a0\ufe0f  %s:" % label, text[:400])
+    if overlaps:
+        print("\u2139\ufe0f  %d layout-overlap warnings (usually nested-container false "
+              "positives; VERBOSE=1 to list, check with shot.py)" % len(overlaps))
+
+
+def _preflight():
+    """Dry-run the spec and surface Sigma's warnings (missing custom functions,
+    dropped stored-procedure actions, bad colour tokens...). Aborts on invalid.
+    SKIP_PREFLIGHT=1 bypasses it."""
+    if os.environ.get("SKIP_PREFLIGHT") == "1":
+        return
+    try:
+        r = S.verify_workbook(SPEC) or {}
+    except S.SigmaError as exc:
+        print("❌ preflight (dryRun) failed:\n" + str(exc.body)[:2500])
+        sys.exit(1)
+    _print_warnings(r.get("warnings"), "preflight warning")
+    if r.get("valid") is False:
+        print("❌ preflight (dryRun) invalid:", json.dumps(r.get("errors"))[:2500])
+        sys.exit(1)
+
+
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "verify"
+    if action in ("create", "update"):
+        _preflight()
     if action == "verify":
         try:
-            S.verify_workbook(SPEC)
+            r = S.verify_workbook(SPEC) or {}
+            _print_warnings(r.get("warnings"))
             print("✅ verify passed — %d elements, %d overlays, %d agents"
                   % (len(elements), len(overlays), len(agents)))
         except S.SigmaError as exc:
